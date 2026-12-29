@@ -1,0 +1,8 @@
+build/
+*.idsig
+*.keystore
+# Gravações do celular podem ter localização
+gravacoes/
+travas*.txt
+registro*.csv
+eventos*.txt
