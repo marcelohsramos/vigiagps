@@ -32,6 +32,16 @@ public final class TesteAviso {
         confere("só vigiando e já frio: avisa logo " + r, r.size() == 1 && r.get(0) == 10);
         confere("trava com rádio frio é trava por frio", trava(355) == Detector.Aviso.TRAVOU_FRIO);
         confere("trava com rádio quente não é por frio", trava(440) == Detector.Aviso.TRAVOU);
+        d = new Detector(0);
+        roda(d, 0, 60, 440, 440, true, 30);
+        List<String> v = new ArrayList<>();
+        for (long s = 60; s < 600; s += 2) { Detector.Aviso q = d.tique(s * 1000); if (q != Detector.Aviso.NENHUM) v.add(s + " " + q); }
+        confere("travou, espera 2 min e manda reiniciar uma vez: " + v, v.equals(List.of("88 TRAVOU", "208 NAO_VOLTOU")));
+        d = new Detector(0);
+        roda(d, 0, 60, 440, 440, true, 30); d.tique(90_000); d.satelites(120_000, 20, 12);
+        confere("voltou antes de 2 min não manda reiniciar", d.tique(121_000) == Detector.Aviso.VOLTOU && d.tique(260_000) != Detector.Aviso.NAO_VOLTOU);
+        for (Termostato.Modo m : Termostato.Modo.values())
+            confere("travado em " + m + ": " + Avisos.aoTravar(true, m), !Avisos.aoTravar(true, m).startsWith("Vou esquentar") || m != Termostato.Modo.BATERIA_BAIXA && m != Termostato.Modo.QUENTE && m != Termostato.Modo.PARADO && m != Termostato.Modo.SEM_LEITURA);
         System.out.println(falhas == 0 ? "TUDO CERTO" : falhas + " FALHA(S)");
         if (falhas > 0) System.exit(1);
     }

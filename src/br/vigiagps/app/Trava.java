@@ -12,6 +12,8 @@ final class Trava {
     /** Minutos antes da trava que aparecem na tabela. */
     static final int[] ANTES = {10, 5, 3, 1, 0};
     static final int RADIO_FRIO = 400;
+    /** O rádio subiu 2 °C ou mais entre a trava e a volta: foi o calor que destravou. */
+    static final int ESQUENTOU = 20;
     static final String SOZINHO = "sozinho", SEM_REINICIAR = "sem_reiniciar", REINICIOU = "reiniciou";
     private static final Locale BR = Locale.forLanguageTag("pt-BR");
     private final Map<String, String> c = new LinkedHashMap<>();
@@ -108,8 +110,14 @@ final class Trava {
     String conclusao() {
         int[] a = amostra(0);
         switch (le("fim")) {
-            case "": return "Ainda não voltou. Se não for túnel ou garagem, reinicie o celular.";
+            case "": return "Ainda não voltou. Se não for túnel ou garagem, esquente com Vou dirigir. Se não voltar em 2 minutos, reinicie.";
             case REINICIOU: return "Só voltou reiniciando: trava de verdade." + (a == null || a[2] <= 0 ? "" : a[2] < RADIO_FRIO ? " O rádio estava frio." : " O rádio estava quente, então não foi o frio.");
+            default:
+        }
+        int volta = le("radio_volta").matches("\\d{1,4}") ? Integer.parseInt(le("radio_volta")) : -1;
+        if (a != null && a[2] > 0 && a[2] < RADIO_FRIO && volta - a[2] >= ESQUENTOU)
+            return "Voltou esquentando, sem reiniciar" + (le("segundos").isEmpty() ? "" : ", em " + tempo(Long.parseLong(le("segundos")))) + ". O rádio foi de " + grau(a[2]) + " para " + grau(volta) + " °C.";
+        switch (le("fim")) {
             case SOZINHO: return "Voltou sozinho em " + tempo(Long.parseLong(le("segundos"))) + ". Pode ter sido túnel, garagem ou sinal ruim.";
             default: return "Voltou sem reiniciar. Pode ter sido túnel, garagem ou sinal ruim.";
         }

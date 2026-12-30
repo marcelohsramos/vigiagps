@@ -32,7 +32,7 @@ public final class MainActivity extends Activity {
     private LinearLayout travas;
     private boolean vendoTravas = true;
     private String travasNaTela;
-    private boolean pedirCalor, aqueceu;
+    private boolean pedirCalor, aqueceu, religar;
 
     private final Runnable atualizar = new Runnable() {
         @Override public void run() { mostrar(); handler.postDelayed(this, 1000); }
@@ -65,7 +65,7 @@ public final class MainActivity extends Activity {
         tela.addView(soVigiar, margem(4));
 
         TextView dica = texto(15, null);
-        dica.setText("Ligue uns minutos antes de sair, com o carregador conectado, e depois abra o Maps. Ele tenta manter o rádio e o processador entre 42 e 45 °C, para de esquentar se passarem de 50 °C, desliga se a bateria chegar em 40 °C e avisa por voz se esfriar rápido ou se o GPS travar. Não destrava o GPS e não segura ar gelado direto. Só guarda o lugar quando o GPS trava, dentro do celular. Não usa internet.");
+        dica.setText("Ligue uns minutos antes de sair, com o carregador conectado, e depois abra o Maps. Ele tenta manter o rádio e o processador entre 42 e 45 °C, para de esquentar se passarem de 50 °C, desliga se a bateria chegar em 40 °C e avisa por voz se o rádio esfriar ou se o GPS travar. Se travar, esquenta forte por 2 minutos para tentar destravar. Fora do carregador, para de esquentar com 10% de carga. Não segura ar gelado direto. Só guarda o lugar quando o GPS trava, dentro do celular. Não usa internet.");
         tela.addView(dica, margem(12));
 
         LinearLayout abas = new LinearLayout(this);
@@ -90,9 +90,24 @@ public final class MainActivity extends Activity {
         rolagem.addView(tela);
         setContentView(rolagem);
         trocarAba(true);
+        if (b == null) verReligar(getIntent());
     }
 
-    @Override protected void onResume() { super.onResume(); handler.post(atualizar); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); verReligar(i); }
+
+    /** Veio do aviso "Vigia desligado": liga de novo do jeito que estava. Reabrir pela lista de recentes não conta. */
+    private void verReligar(Intent i) {
+        if (!i.getBooleanExtra(Religar.RELIGAR, false) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        pedirCalor = i.getBooleanExtra(VigiaService.ESQUENTAR, false);
+        religar = true;
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (religar && !VigiaService.ativo) alternar(pedirCalor);
+        religar = false;
+        handler.post(atualizar);
+    }
     @Override protected void onPause() { handler.removeCallbacks(atualizar); super.onPause(); }
 
     private void alternar(boolean calor) {

@@ -70,6 +70,11 @@ public final class TesteTrava {
         Trava.Memoria s = new Trava.Memoria(); s.guardar(0, 350, -1, -1, -1, 5, 4, 20, 0);
         Trava n = Trava.nova("2026-12-30 15:00:00", 0, s, "vigiar").poe("fim", Trava.REINICIOU);
         confere("sem leitura rápida mostra -- e não inventa", n.tabela().contains("--") && n.conclusao().endsWith("trava de verdade."));
+        Trava.Memoria q = new Trava.Memoria(); q.guardar(0, 279, 351, 362, 328, 55, 44, 45, 0);
+        Trava e = Trava.nova("2026-12-30 16:00:00", 0, q, "dirigir").poe("fim", Trava.SEM_REINICIAR).poe("radio_volta", 467);
+        confere("destravou no calor: " + e.conclusao(), e.conclusao().startsWith("Voltou esquentando") && e.conclusao().contains("36,2 para 46,7"));
+        confere("com o rádio igual não diz que foi o calor", e.poe("radio_volta", 365).conclusao().startsWith("Voltou sem reiniciar"));
+        confere("rádio já quente não diz que foi o calor", k.poe("radio_volta", 480).conclusao().startsWith("Voltou sozinho"));
         confere("linha estragada é ignorada", Trava.ler("") == null && Trava.ler("abc;;=;inicio=ontem") == null);
         confere("texto estranho não quebra a linha", Trava.ler(Trava.nova("2026-12-30 15:00:00", 0, s, "a;b=c\nd").linha()) != null);
         System.out.println("---- resumo\n" + Trava.resumo(List.of(x, k, n)) + "\n----");

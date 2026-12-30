@@ -15,21 +15,24 @@ final class Termostato {
     static final int PELE_REDUZ = 425, PELE_DESLIGA = 440, PELE_VOLTA = 410;
     /** Queda de 0,5 °C em 20 s é vento: esquenta no máximo sem esperar a temperatura ficar baixa. */
     static final int QUEDA_VENTO = 5;
-    static final long JANELA_MS = 20_000, SEGURAR_VENTO_MS = 60_000, TRAVADO_MS = 180_000;
+    static final long JANELA_MS = 20_000, SEGURAR_VENTO_MS = 60_000;
+    /** Com o GPS travado, esquenta o máximo que a segurança deixa por este tempo. Nos testes ele voltou em 6 a 20 s. */
+    static final long DESTRAVAR_MS = 120_000;
     /** O vento acabou quando a temperatura já subiu 0,4 °C desde o ponto mais frio. */
     static final int RECUPEROU = 4;
-    static final int BATERIA_MIN = 20, BATERIA_VOLTA = 25;
+    static final int BATERIA_AVISO = 30, BATERIA_MIN = 10, BATERIA_VOLTA = 15;
+    static final long REPETIR_AVISO_CARGA_MS = 300_000;
     /** Pontos por segundo. Desce devagar para não dar outro tranco de temperatura. */
     static final double SUBIDA = 10, DESCIDA = 2, SUBIDA_CHIP = 5, DESCIDA_CHIP = 4, CORTE_CHIP = 20, AJUSTE = 0.2, AJUSTE_FRIO = 1.5;
     /** Sem a leitura rápida ele enxerga 1 vez por minuto, então fica fraco. */
     static final int TETO_LEITURA_LENTA = 40, TETO_MORNO = 30;
 
-    enum Modo { DESLIGADO, AQUECENDO, SEGURANDO, VENTO, QUENTE, BATERIA_BAIXA, SEM_LEITURA, GPS_TRAVADO, PARADO, LIMITE }
+    enum Modo { DESLIGADO, AQUECENDO, SEGURANDO, VENTO, QUENTE, BATERIA_BAIXA, SEM_LEITURA, DESTRAVANDO, PARADO, LIMITE }
 
     private final ArrayDeque<long[]> temperaturas = new ArrayDeque<>();
     private Modo modo = Modo.DESLIGADO;
-    private long ventoAte, travadoDesde = -1, ultimo = -1;
-    private boolean quente, fraca, vento, chipQuente, chipFrio;
+    private long ventoAte, travadoDesde = -1, ultimo = -1, ultimoAvisoCarga = -1;
+    private boolean quente, fraca, vento, chipQuente, chipFrio, avisouCarga;
     private int minVento;
     private double potencia, ajuste;
 
@@ -77,23 +80,23 @@ final class Termostato {
 
         if (!travado) travadoDesde = -1;
         else if (travadoDesde < 0) travadoDesde = t;
-        if (travado && t - travadoDesde >= TRAVADO_MS) return parar(Modo.GPS_TRAVADO);
+        boolean destravar = travado && t - travadoDesde < DESTRAVAR_MS;
         if (parado) return parar(Modo.PARADO);
 
-        if (leituraRapida && proc > 0 && radio > 0) return peloChip(dt, temp, proc, radio, termico == 2 || pele >= PELE_REDUZ);
+        if (leituraRapida && proc > 0 && radio > 0) return peloChip(dt, temp, proc, radio, termico == 2 || pele >= PELE_REDUZ, destravar);
         ajuste = 0;
         double quero;
-        if (vento || temp < FORTE_ATE) quero = 100;
+        if (vento || temp < FORTE_ATE || destravar && temp < FOLGA) quero = 100;
         else if (temp < ALVO) quero = 100 - (temp - FORTE_ATE) * 7;
         else if (temp < FOLGA) quero = 30 - (temp - ALVO) * 3;
         else quero = 0;
         if (!leituraRapida) quero = Math.min(quero, TETO_LEITURA_LENTA);
         if (termico == 2 || pele >= PELE_REDUZ) quero = Math.min(quero, TETO_MORNO);
 
-        if (vento && quero > potencia) potencia = quero;
+        if ((vento || destravar) && quero > potencia) potencia = quero;
         else if (quero > potencia) potencia = Math.min(quero, potencia + SUBIDA * dt);
         else potencia = Math.max(quero, potencia - DESCIDA * dt);
-        modo = vento ? Modo.VENTO : temp < FORTE_ATE ? Modo.AQUECENDO : Modo.SEGURANDO;
+        modo = destravar ? Modo.DESTRAVANDO : vento ? Modo.VENTO : temp < FORTE_ATE ? Modo.AQUECENDO : Modo.SEGURANDO;
         return potencia();
     }
 
@@ -101,31 +104,42 @@ final class Termostato {
      * O mais frio dos dois manda esquentar e o mais quente manda parar. Os sensores só mudam a cada 10 s e o chip esquenta
      * em 3 s, então a força vem de uma conta pela bateria, com uma correção lenta. Reagir direto ao sensor faria subir e descer.
      */
-    private int peloChip(double dt, int temp, int proc, int radio, boolean morno) {
+    private int peloChip(double dt, int temp, int proc, int radio, boolean morno, boolean destravar) {
         int frio = Math.min(proc, radio), topo = Math.max(proc, radio);
-        if (topo >= CHIP_PARA) { if (!chipQuente) ajuste -= RECUO_LIMITE; chipQuente = true; }
+        if (topo >= CHIP_PARA) { if (!chipQuente && !destravar) ajuste -= RECUO_LIMITE; chipQuente = true; }
         else if (topo <= CHIP_VOLTA) chipQuente = false;
         if (frio < CHIP_FRIO) chipFrio = true;
         else if (frio >= FAIXA_MIN) chipFrio = false;
 
-        // Parado no limite ou com reforço de vento, a temperatura não diz se a conta está certa: não corrige.
+        // Parado no limite, com reforço de vento ou destravando, a temperatura não diz se a conta está certa: não corrige.
         if (frio < CHIP_FRIO) ajuste += AJUSTE_FRIO * dt;
-        else if (!chipQuente && !vento && topo > FAIXA_MAX) ajuste -= AJUSTE * dt;
-        else if (!chipQuente && !vento && frio < FAIXA_MIN) ajuste += AJUSTE * dt;
+        else if (!chipQuente && !vento && !destravar && topo > FAIXA_MAX) ajuste -= AJUSTE * dt;
+        else if (!chipQuente && !vento && !destravar && frio < FAIXA_MIN) ajuste += AJUSTE * dt;
         ajuste = Math.max(-AJUSTE_MAX, Math.min(AJUSTE_MAX, ajuste));
 
         double quero = BATERIA_SEM_CALOR - temp + ajuste;
         if (frio < CHIP_FRIO) quero += REFORCO_FRIO;
         if (vento) quero = Math.max(quero + REFORCO_VENTO, MINIMO_VENTO);
+        if (destravar) quero = 100;
         quero = Math.max(0, Math.min(Math.min(100, (BATERIA_ZERO - temp) * 6), quero));
         if (morno) quero = Math.min(quero, TETO_MORNO);
         if (chipQuente) quero = 0;
 
-        if (vento && quero > potencia) potencia = quero;
+        if ((vento || destravar) && quero > potencia) potencia = quero;
         else if (quero > potencia) potencia = Math.min(quero, potencia + SUBIDA_CHIP * dt);
         else potencia = Math.max(quero, potencia - (chipQuente ? CORTE_CHIP : DESCIDA_CHIP) * dt);
-        modo = chipQuente ? Modo.LIMITE : vento ? Modo.VENTO : chipFrio ? Modo.AQUECENDO : Modo.SEGURANDO;
+        modo = chipQuente ? Modo.LIMITE : destravar ? Modo.DESTRAVANDO : vento ? Modo.VENTO : chipFrio ? Modo.AQUECENDO : Modo.SEGURANDO;
         return potencia();
+    }
+
+    /** Fora do carregador com 30% ou menos: avisa uma vez a cada vez que sai do carregador. Abaixo do limite, quem avisa é o modo BATERIA_BAIXA. */
+    boolean avisarCarga(long t, int nivel, boolean carregando) {
+        if (carregando) { avisouCarga = false; return false; }
+        if (avisouCarga || nivel <= BATERIA_MIN || nivel > BATERIA_AVISO) return false;
+        if (ultimoAvisoCarga >= 0 && t - ultimoAvisoCarga < REPETIR_AVISO_CARGA_MS) return false;
+        avisouCarga = true;
+        ultimoAvisoCarga = t;
+        return true;
     }
 
     private int parar(Modo m) { modo = m; potencia = 0; ajuste = 0; return 0; }

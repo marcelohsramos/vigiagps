@@ -42,12 +42,23 @@ Se a bateria cair 0,5 °C em 20 segundos, ele entende que bateu vento e aumenta 
 
 - Bateria em **40 °C** ou superfície em **44 °C**. Volta quando a bateria baixar para 38 °C e a superfície para 41 °C. Antes disso, o calor já zera com a bateria em 38,8 °C.
 - Android avisando de aquecimento grave.
-- Bateria com **20% ou menos**, fora do carregador.
-- GPS travado há mais de **3 minutos**, porque aí esquentar não adianta.
+- Carga em **10% ou menos**, fora do carregador. Em 30% ele já avisa para conectar.
 - Carro parado há **1 hora**. Volta sozinho quando andar.
 - **20 horas** ligado.
 
 Em todos esses casos, menos o último, ele continua vigiando e avisando.
+
+### Quando o GPS trava
+
+1. Ele esquenta o máximo que os limites de segurança deixam, por **2 minutos**, e avisa que está tentando destravar.
+2. Se o GPS voltar, ele avisa e grava de quanto para quanto o rádio foi.
+3. Se não voltar em 2 minutos, aí sim ele pede para reiniciar o celular.
+
+Em "Só vigiar" ele não esquenta: pede para tocar em Parar e depois em Vou dirigir.
+
+### Se o app parar no meio do caminho
+
+Se o Android fechar o app, ele tenta voltar sozinho em uns 20 segundos. Se não conseguir, ou se o celular reiniciar, aparece o aviso "Vigia desligado", e um toque liga tudo de novo do jeito que estava.
 
 ### O que cada situação do GPS quer dizer
 
@@ -102,9 +113,9 @@ Os nomes dos sensores são os da Samsung. Em outras marcas, o app pode funcionar
 
 ## O que ele não faz
 
-- Não destrava o GPS. No aparelho testado, só reiniciar resolveu.
-- **Não segura ar gelado direto no celular.** Na simulação, o rádio caiu para cerca de 36 °C mesmo com calor no máximo. Deixe o aparelho longe da saída de ar.
-- O controle entre 42 e 45 °C passou na simulação no computador, mas ainda falta testar no carro.
+- **Não garante destravar.** No aparelho testado, esquentar logo depois da trava resolveu 5 de 6 vezes. Nas 2 vezes em que o GPS já estava travado fazia tempo, só voltou reiniciando.
+- **Não segura ar gelado direto no celular.** No teste mais frio, com a bateria em 27 °C, o rádio caiu para 36,9 °C mesmo com calor no máximo. Deixe o aparelho longe da saída de ar.
+- Não conserta o celular. O defeito continua, o app só contorna. O teste seguido mais longo até agora foi de 23 minutos, sem nenhuma trava.
 
 ## Para mexer no código
 
@@ -124,11 +135,13 @@ O `montar.sh` assina com a chave de testes do Android (`~/.android/debug.keystor
 | `Sensores.java` | Lê as temperaturas |
 | `Detector.java` | Decide se o GPS está bom, fraco ou travado, e quando avisar |
 | `Trava.java` | Monta o registro e o cartão de cada trava |
+| `Avisos.java` | O que mandar fazer quando o GPS trava |
+| `Religar.java` | Avisa se o Vigia parou sem ninguém mandar |
 | `Registro.java` | Guarda os arquivos dentro do app |
 | `VigiaService.java` | Junta tudo e roda com a tela apagada |
 | `MainActivity.java` | A tela |
 
-`Termostato`, `Detector`, `Trava`, `Sensores` e `Aquecedor` não dependem do Android, por isso dá para testar no computador.
+`Termostato`, `Detector`, `Trava`, `Avisos`, `Sensores` e `Aquecedor` não dependem do Android, por isso dá para testar no computador.
 
 Para ler as travas pelo cabo (o arquivo tem o lugar de cada uma, não publique):
 

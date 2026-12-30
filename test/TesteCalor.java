@@ -43,13 +43,16 @@ public final class TesteCalor {
         x = new Termostato();
         confere("sem leitura rápida limita a 40%", fica(x, 20, 340, -1, 80, true, 0, false, false) == 40);
         x = new Termostato();
-        confere("20% fora do carregador desliga", fica(x, 2, 340, 380, 20, false, 0, false, true) == 0 && x.modo() == Termostato.Modo.BATERIA_BAIXA);
-        confere("não religa em 22% sem carregador", fica(x, 10, 340, 380, 22, false, 0, false, true) == 0);
-        confere("religa ao conectar o carregador", fica(x, 10, 340, 380, 22, true, 0, false, true) == 100);
+        confere("11% fora do carregador ainda esquenta", fica(x, 20, 340, 380, 11, false, 0, false, true) == 100);
+        confere("10% fora do carregador desliga", fica(x, 2, 340, 380, 10, false, 0, false, true) == 0 && x.modo() == Termostato.Modo.BATERIA_BAIXA);
+        confere("não religa em 12% sem carregador", fica(x, 10, 340, 380, 12, false, 0, false, true) == 0);
+        confere("religa ao conectar o carregador", fica(x, 10, 340, 380, 12, true, 0, false, true) == 100);
         confere("sem leitura de temperatura desliga", fica(x, 2, -1) == 0 && x.modo() == Termostato.Modo.SEM_LEITURA);
         x = new Termostato();
-        confere("túnel curto (2 min) continua esquentando", fica(x, 120, 340, 380, 80, true, 0, true, true) == 100);
-        confere("travado há mais de 3 min desliga", fica(x, 70, 340, 380, 80, true, 0, true, true) == 0 && x.modo() == Termostato.Modo.GPS_TRAVADO);
+        confere("travado com 37,5 °C esquenta no máximo na hora", fica(x, 2, 375, 380, 80, true, 0, true, true) == 100 && x.modo() == Termostato.Modo.DESTRAVANDO);
+        confere("travado com a bateria em 38 °C não força", fica(x, 100, 380, 380, 80, true, 0, true, true) == 0);
+        confere("depois de 2 min volta ao normal e não desliga", fica(x, 100, 340, 380, 80, true, 0, true, true) == 100 && x.modo() == Termostato.Modo.AQUECENDO);
+        cargaBaixa();
         x = new Termostato();
         fica(x, 60, 375);
         confere("queda de 0,6 °C liga no máximo na hora", fica(x, 2, 369) == 100 && x.modo() == Termostato.Modo.VENTO);
@@ -145,8 +148,9 @@ public final class TesteCalor {
         confere("superfície em 44 °C desliga na hora", fc(x, 2, 360, 390, 390, 440, 80, true, 0) == 0);
         confere("superfície em 42,5 °C limita a 30%", fc(new Termostato(), 20, 340, 390, 390, 425, 80, true, 0) == 30);
         confere("aquecimento grave do Android desliga", fc(new Termostato(), 20, 340, 390, 390, 380, 80, true, 3) == 0);
-        confere("20% fora do carregador desliga", fc(new Termostato(), 20, 340, 390, 390, 380, 20, false, 0) == 0);
+        confere("10% fora do carregador desliga", fc(new Termostato(), 20, 340, 390, 390, 380, 10, false, 0) == 0);
 
+        destravar();
         System.out.println("Simulação com o chip (sensor a cada 10 s, chip calibrado nas gravações):");
         Sim a = new Sim(34.5);
         a.roda("aquecendo parado, 10 min", 600, 26, 0.40);
@@ -175,27 +179,54 @@ public final class TesteCalor {
         confere(String.format("12 horas, com e sem vento: rádio mínimo %.1f, bateria máxima %.1f, pausas por 50 °C: %d", frioR, topoB, pausas), frioR >= 40 && topoB < 38.6 && pausas == 0);
     }
 
+    static void cargaBaixa() {
+        Termostato x = new Termostato();
+        confere("31% não avisa, 30% avisa uma vez só", !x.avisarCarga(0, 31, false) && x.avisarCarga(2000, 30, false) && !x.avisarCarga(4000, 29, false) && !x.avisarCarga(900_000, 25, false));
+        confere("no carregador não avisa", !x.avisarCarga(1_000_000, 25, true));
+        confere("saiu do carregador avisa de novo", x.avisarCarga(1_002_000, 25, false));
+        x.avisarCarga(1_004_000, 25, true);
+        confere("cabo com mau contato não repete antes de 5 min", !x.avisarCarga(1_006_000, 25, false) && x.avisarCarga(1_304_000, 25, false));
+        confere("com 10% ou carga desconhecida fica quieto", !new Termostato().avisarCarga(0, 10, false) && !new Termostato().avisarCarga(0, -1, false));
+    }
+
+    static void destravar() {
+        System.out.println("GPS travado:");
+        confere("com 10% de carga não esquenta nem travado", new Termostato().passo(agora += 2000, 330, 350, 355, 350, 10, false, 0, true, true, false) == 0);
+        confere("celular quente demais não esquenta nem travado", new Termostato().passo(agora += 2000, 400, 430, 430, 390, 80, true, 0, true, true, false) == 0);
+        confere("superfície quente limita a 30% mesmo travado", new Termostato().passo(agora += 2000, 340, 390, 390, 425, 80, true, 0, true, true, false) == 30);
+        for (double[] k : new double[][] {{30.5, 20, 0.40}, {33, 26, 0.90}, {36.5, 26, 0.40}, {37.8, 30, 0.40}}) {
+            Sim z = new Sim(k[0]); z.silencio = true;
+            z.liga = false; z.roda("", 30, k[1], k[2]); z.liga = true;
+            double antes = z.radioAgora();
+            z.travado = true; z.roda("", 20, k[1], k[2]); double em20 = z.maiorRadio; double topo = z.maior;
+            z.roda("", 100, k[1], k[2]); topo = Math.max(topo, z.maior); double topoB = z.maiorBat;
+            z.travado = false; z.roda("", 900, k[1], k[2]); topo = Math.max(topo, z.maior); topoB = Math.max(topoB, z.maiorBat);
+            confere(String.format("bateria %.1f: rádio de %.1f a %.1f em 20 s, maior %.1f, bateria até %.1f, depois %.1f a %.1f", k[0], antes, em20, topo, topoB, z.min60, z.max60), em20 >= 40 && topo < 53 && topoB < 39 && z.min60 >= 40 && z.max60 <= 46.5);
+        }
+    }
+
     /** Bateria: 190 J/°C. Chip acima da bateria: 3 °C + 11,5 °C a 100%, com atraso de 3 s. Rádio: 3,4 + 9,5 °C. */
     static final class Sim {
         final Termostato x = new Termostato();
-        double bat, calor, menor, maior, maiorBat, min60, max60, soma; int s, p, pausas, lb, lp, lr; boolean liga = true, silencio;
+        double bat, calor, menor, maior, maiorBat, min60, max60, soma, maiorRadio; boolean travado; int s, p, pausas, lb, lp, lr; boolean liga = true, silencio;
         final double ganho, atraso;
         Sim(double b) { this(b, 11.5, 3); }
         Sim(double b, double g, double at) { bat = b; ganho = g; atraso = at; }
+        double radioAgora() { return bat + 3.4 + ganho * 0.83 * calor; }
         void roda(String nome, int seg, double amb, double perda) {
-            menor = 99; maior = 0; maiorBat = 0; min60 = 99; max60 = 0; soma = 0; pausas = 0; int trocas = 0, antes = p;
+            menor = 99; maior = 0; maiorRadio = 0; maiorBat = 0; min60 = 99; max60 = 0; soma = 0; pausas = 0; int trocas = 0, antes = p;
             for (int i = 0; i < seg; i++, s++) {
                 double proc = bat + 3 + ganho * calor, radio = bat + 3.4 + ganho * 0.83 * calor;
                 if (s % 10 == 0) { lb = (int) Math.round(bat * 10); lp = (int) Math.round(proc * 10); lr = (int) Math.round(radio * 10); }
                 if (s % 2 == 0 && liga) {
                     Termostato.Modo m = x.modo();
-                    p = x.passo(s * 1000L, lb, lp, lr, 390, 80, true, 0, false, true, false);
+                    p = x.passo(s * 1000L, lb, lp, lr, 390, 80, true, 0, travado, true, false);
                     if (x.modo() == Termostato.Modo.LIMITE && m != x.modo()) pausas++;
                 }
                 if (Math.abs(p - antes) >= 30) trocas++; antes = p;
                 calor += (p / 100.0 - calor) / atraso;
                 bat += (3.4 + 8.0 * p / 100 - perda * (bat - amb)) / 190;
-                menor = Math.min(menor, radio); maior = Math.max(maior, Math.max(proc, radio)); maiorBat = Math.max(maiorBat, bat); soma += p;
+                menor = Math.min(menor, radio); maiorRadio = Math.max(maiorRadio, radio); maior = Math.max(maior, Math.max(proc, radio)); maiorBat = Math.max(maiorBat, bat); soma += p;
                 if (seg - i <= 120) { min60 = Math.min(min60, radio); max60 = Math.max(max60, proc); }
             }
             if (!silencio) System.out.printf("  %-32s rádio mín %.1f, maior %.1f | últimos 2 min %.1f a %.1f | bateria %.1f | calor médio %.0f%%, fim %d%% | pausas %d, trancos %d%n", nome, menor, maior, min60, max60, bat, soma / seg, p, pausas, trocas);

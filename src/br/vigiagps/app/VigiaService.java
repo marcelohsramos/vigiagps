@@ -30,7 +30,7 @@ import java.util.Locale;
 /** Mantém o GPS ligado, acompanha satélites e temperatura, avisa e, se pedido, esquenta o celular. A última posição fica só na memória e é gravada apenas se o GPS travar. */
 public final class VigiaService extends Service {
     static final String PARAR = "br.vigiagps.app.PARAR", ESQUENTAR = "esquentar";
-    private static final String CANAL_FIXO = "vigia", CANAL_ALERTA = "alertas";
+    static final String CANAL_FIXO = "vigia", CANAL_ALERTA = "alertas";
     private static final long TIQUE_MS = 2_000, REGISTRO_MS = 6_000, LEITURA_VALE_MS = 10_000, LIMITE_MS = 20 * 3600_000L, PARADO_MS = 3600_000L;
     /** 2 m/s, uns 7 km/h: acima do tremor normal do GPS parado. */
     private static final float ANDANDO = 2f;
@@ -118,6 +118,7 @@ public final class VigiaService extends Service {
             if (termostato != null) controlarCalor(t, temp);
             if (t - ultimoRegistro >= REGISTRO_MS) {
                 ultimoRegistro = t;
+                Religar.adiarDespertador(VigiaService.this);
                 Registro.leitura(VigiaService.this, temperatura, processador, radio, pele, vistos, usados, sinal, estado.name(), potencia, modo.name());
                 getSystemService(NotificationManager.class).notify(1, fixa());
             }
@@ -127,7 +128,11 @@ public final class VigiaService extends Service {
 
     @Override public void onCreate() {
         super.onCreate();
-        NotificationManager nm = getSystemService(NotificationManager.class);
+        criarCanais(this);
+    }
+
+    static void criarCanais(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel(CANAL_FIXO, "Vigia ligado", NotificationManager.IMPORTANCE_LOW));
         NotificationChannel alerta = new NotificationChannel(CANAL_ALERTA, "Avisos de trava e de frio", NotificationManager.IMPORTANCE_HIGH);
         alerta.enableVibration(true);
@@ -136,7 +141,9 @@ public final class VigiaService extends Service {
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
         if (i != null && PARAR.equals(i.getAction())) { stopSelf(); return START_NOT_STICKY; }
-        if (ativo) return START_NOT_STICKY;
+        if (ativo) return START_REDELIVER_INTENT;
+        // O Android fechou o app no meio e está ligando de novo com o mesmo pedido.
+        boolean voltando = (flags & START_FLAG_REDELIVERY) != 0;
         lm = getSystemService(LocationManager.class);
         comecou = SystemClock.elapsedRealtime();
         ultimoStatus = comecou;
@@ -155,10 +162,13 @@ public final class VigiaService extends Service {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, ouvinte, Looper.getMainLooper());
         } catch (RuntimeException e) {
             Registro.evento(this, "Não consegui ligar: " + e.getClass().getSimpleName());
+            if (voltando) Religar.avisar(this, esquentando, "O Android fechou o app às " + Registro.data("HH:mm:ss", Religar.ultimaLeitura(this)) + ".");
             stopSelf();
             return START_NOT_STICKY;
         }
         ativo = true;
+        if (voltando) alertar("O Vigia voltou sozinho", "O Android tinha fechado o app às " + Registro.data("HH:mm:ss", Religar.ultimaLeitura(this)) + ".", null);
+        Religar.ligou(this, esquentando);
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vigiagps:vigia");
         wakeLock.acquire(LIMITE_MS + 60_000);
         voz = new TextToSpeech(this, r -> {
@@ -176,11 +186,14 @@ public final class VigiaService extends Service {
         }
         Registro.evento(this, esquentando ? "Começou a vigiar e esquentar" : "Começou a vigiar");
         handler.post(tique);
-        return START_NOT_STICKY;
+        return START_REDELIVER_INTENT;
     }
 
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null);
+        Religar.cancelarDespertador(this);
+        // Se nem chegou a ligar, continua valendo o aviso para ligar de novo.
+        if (ativo) Religar.desligou(this);
         if (aquecedor != null) { aquecedor.parar(); aquecedor = null; }
         if (sensores != null) { sensores.parar(); sensores = null; }
         potencia = 0;
@@ -201,6 +214,9 @@ public final class VigiaService extends Service {
         potencia = termostato.passo(t, temp, processador, radio, pele, carga, carregando,
                 getSystemService(PowerManager.class).getCurrentThermalStatus(), estado == Detector.Estado.TRAVADO, leituraRapida, t - ultimoMovimento >= PARADO_MS);
         aquecedor.potencia(potencia);
+        // Nos primeiros 10 s a voz ainda está carregando.
+        if (t - comecou >= 10_000 && termostato.avisarCarga(t, carga, carregando))
+            alertar("Conecte o carregador", "Carga em " + carga + "%. Com " + Termostato.BATERIA_MIN + "% eu paro de esquentar e o GPS pode travar.", "Bateria em " + carga + " por cento. Conecte o carregador.");
         modo = termostato.modo();
         if (modo == antes) return;
         Registro.evento(this, "Calor: " + texto(modo) + (radio > 0
@@ -208,7 +224,7 @@ public final class VigiaService extends Service {
                 : String.format(new Locale("pt", "BR"), " (%.1f °C)", Math.max(0, temp) / 10f)));
         if (modo == Termostato.Modo.QUENTE) alertar("Parei de esquentar", "O celular ficou quente demais. Volto quando ele baixar para 38 °C.", "O celular ficou quente. Parei de esquentar.");
         if (modo == Termostato.Modo.PARADO) alertar("Parei de esquentar", "Faz 1 hora que o carro não anda. Volto sozinho quando ele andar.", "Parei de esquentar porque o carro está parado há uma hora.");
-        if (modo == Termostato.Modo.BATERIA_BAIXA) alertar("Parei de esquentar", "Bateria em 20% ou menos. Conecte o carregador.", "Bateria baixa. Conecte o carregador.");
+        if (modo == Termostato.Modo.BATERIA_BAIXA) alertar("Parei de esquentar", "Bateria em " + Termostato.BATERIA_MIN + "% ou menos. Conecte o carregador.", "Bateria baixa. Conecte o carregador.");
     }
 
     private static int porcentagem(Intent b) {
@@ -243,6 +259,7 @@ public final class VigiaService extends Service {
             if (segundos != null) x.poe("fim", Trava.SOZINHO).poe("segundos", segundos);
             else x.poe("fim", x.le("vezes_ligado").equals(String.valueOf(vezesLigado())) ? Trava.SEM_REINICIAR : Trava.REINICIOU);
             x.poe("voltou", Registro.data("yyyy-MM-dd HH:mm:ss"));
+            if (radio > 0) x.poe("radio_volta", radio);
             mudou = true;
         }
         if (mudou) Registro.salvarTravas(this, todas);
@@ -260,8 +277,9 @@ public final class VigiaService extends Service {
                     alertar("Rádio do GPS esfriando", "O " + g + ". Abaixo de 37 °C o GPS pode travar. " + fazer, "Atenção. O rádio do GPS está esfriando. " + fazer);
                 } else alertar("Celular esfriando rápido", "Está em " + g + ". Tire ele do vento.", "Atenção. O celular está esfriando rápido. Tire ele do vento.");
                 break;
-            case TRAVOU_FRIO: alertar("GPS travou depois de esfriar", "Sem satélites, " + (peloRadio ? "" : "a ") + g + ". Pare em local seguro e reinicie.", "O GPS travou depois de esfriar."); break;
-            case TRAVOU: alertar("GPS sem satélites", "Se não estiver em túnel ou garagem, travou. " + (peloRadio ? "O " + g + ", não estava frio." : "A " + g + ", sem queda de temperatura."), "O GPS ficou sem satélites."); break;
+            case TRAVOU_FRIO: alertar("GPS travou depois de esfriar", "Sem satélites, " + (peloRadio ? "" : "a ") + g + ". " + Avisos.aoTravar(esquentando, modo), "O GPS travou depois de esfriar. " + Avisos.aoTravar(esquentando, modo)); break;
+            case TRAVOU: alertar("GPS sem satélites", "Se não estiver em túnel ou garagem, travou. " + (peloRadio ? "O " + g + ", não estava frio." : "A " + g + ", sem queda de temperatura.") + " " + Avisos.aoTravar(esquentando, modo), "O GPS ficou sem satélites."); break;
+            case NAO_VOLTOU: alertar("GPS ainda travado", "O " + g + ". " + Avisos.seNaoVoltou(esquentando, modo), "O GPS ainda não voltou. " + Avisos.seNaoVoltou(esquentando, modo)); break;
             case SEM_SINAL_INICIO: alertar("GPS ainda sem satélites", "Vá para céu aberto. Se continuar assim, reinicie o celular.", null); break;
             case VOLTOU: alertar("GPS voltou", "Ficou " + detector.duracaoTrava() / 1000 + " segundos sem satélites.", "O GPS voltou."); break;
             default: break;
@@ -298,7 +316,7 @@ public final class VigiaService extends Service {
             case QUENTE: return "parado, celular quente demais";
             case BATERIA_BAIXA: return "parado, bateria baixa";
             case SEM_LEITURA: return "parado, não consegui ler a temperatura";
-            case GPS_TRAVADO: return "parado, o GPS já travou";
+            case DESTRAVANDO: return "esquentando forte para destravar";
             case LIMITE: return "pausado, passou de 50 °C";
             case PARADO: return "pausado, carro parado há 1 hora";
             default: return "desligado";

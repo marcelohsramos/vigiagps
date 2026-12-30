@@ -17,18 +17,20 @@ final class Detector {
     static final long REPETIR_AVISO_FRIO_MS = 300_000;
     static final long FRIO_RECENTE_MS = 300_000;
     static final long SEM_SATELITE_MS = 30_000;
+    /** Tempo para o calor tentar destravar antes de mandar reiniciar. */
+    static final long NAO_VOLTOU_MS = 120_000;
     static final long SINAL_FRACO_MS = 15_000;
     static final long INICIO_SEM_SATELITE_MS = 120_000;
     static final int MIN_VISTOS = 3;
     static final int MIN_USADOS = 4;
 
     enum Estado { PROCURANDO, OK, FRACO, TRAVADO }
-    enum Aviso { NENHUM, ESFRIANDO, TRAVOU, TRAVOU_FRIO, SEM_SINAL_INICIO, VOLTOU }
+    enum Aviso { NENHUM, ESFRIANDO, TRAVOU, TRAVOU_FRIO, NAO_VOLTOU, SEM_SINAL_INICIO, VOLTOU }
 
     private final long inicio;
     private final ArrayDeque<long[]> temperaturas = new ArrayDeque<>();
     private Estado estado = Estado.PROCURANDO;
-    private long ultimoVivo = -1, ultimoUso = -1, ultimoFrio = -1, ultimoAvisoFrio = -1, travouEm = -1, duracaoTrava;
+    private long ultimoVivo = -1, ultimoUso = -1, ultimoFrio = -1, ultimoAvisoFrio = -1, travouEm = -1, avisouTrava = -1, duracaoTrava;
     private boolean funcionou, avisouInicio, voltou;
 
     Detector(long agora) { inicio = agora; }
@@ -84,8 +86,10 @@ final class Detector {
         if (funcionou && estado != Estado.TRAVADO && t - ultimoVivo >= SEM_SATELITE_MS) {
             estado = Estado.TRAVADO;
             travouEm = ultimoVivo;
+            avisouTrava = t;
             return ultimoFrio >= 0 && t - ultimoFrio <= FRIO_RECENTE_MS ? Aviso.TRAVOU_FRIO : Aviso.TRAVOU;
         }
+        if (estado == Estado.TRAVADO && avisouTrava >= 0 && t - avisouTrava >= NAO_VOLTOU_MS) { avisouTrava = -1; return Aviso.NAO_VOLTOU; }
         if (estado == Estado.OK && t - ultimoUso >= SINAL_FRACO_MS) estado = Estado.FRACO;
         if (!funcionou && !avisouInicio && t - inicio >= INICIO_SEM_SATELITE_MS
                 && (ultimoVivo < 0 || t - ultimoVivo >= SEM_SATELITE_MS)) {
