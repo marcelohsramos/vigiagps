@@ -111,7 +111,7 @@ public final class VigiaService extends Service {
             carga = porcentagem(b);
             carregando = b != null && b.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
             memoria.guardar(t, temp, processador, radio, pele, vistos, usados, sinal, potencia);
-            if (temp > 0) { temperatura = temp; avisar(detector.temperatura(t, temp)); }
+            if (temp > 0) { temperatura = temp; avisar(radio > 0 ? detector.radio(t, radio, esquentando) : detector.temperatura(t, temp)); }
             avisar(detector.tique(t));
             estado = detector.estado();
             if (!travasFechadas && estado == Detector.Estado.OK) { travasFechadas = true; fecharTrava(null); }
@@ -251,11 +251,17 @@ public final class VigiaService extends Service {
     private void avisar(Detector.Aviso a) {
         if (a == Detector.Aviso.TRAVOU || a == Detector.Aviso.TRAVOU_FRIO) abrirTrava();
         if (a == Detector.Aviso.VOLTOU) fecharTrava(detector.duracaoTrava() / 1000);
-        String g = String.format(new Locale("pt", "BR"), "%.1f °C", temperatura / 10f);
+        boolean peloRadio = radio > 0;
+        String g = String.format(new Locale("pt", "BR"), peloRadio ? "rádio em %.1f °C" : "%.1f °C", (peloRadio ? radio : temperatura) / 10f);
         switch (a) {
-            case ESFRIANDO: alertar("Celular esfriando rápido", "Está em " + g + ". Tire ele do vento.", "Atenção. O celular está esfriando rápido. Tire ele do vento."); break;
-            case TRAVOU_FRIO: alertar("GPS travou depois de esfriar", "Sem satélites, a " + g + ". Pare em local seguro e reinicie.", "O GPS travou depois de esfriar."); break;
-            case TRAVOU: alertar("GPS sem satélites", "Se não estiver em túnel ou garagem, travou. A " + g + ", sem queda de temperatura.", "O GPS ficou sem satélites."); break;
+            case ESFRIANDO:
+                if (peloRadio) {
+                    String fazer = !esquentando ? "Toque em Parar e depois em Vou dirigir, para esquentar." : modo == Termostato.Modo.BATERIA_BAIXA ? "Conecte o carregador para voltar a esquentar." : "Tire ele do vento frio.";
+                    alertar("Rádio do GPS esfriando", "O " + g + ". Abaixo de 37 °C o GPS pode travar. " + fazer, "Atenção. O rádio do GPS está esfriando. " + fazer);
+                } else alertar("Celular esfriando rápido", "Está em " + g + ". Tire ele do vento.", "Atenção. O celular está esfriando rápido. Tire ele do vento.");
+                break;
+            case TRAVOU_FRIO: alertar("GPS travou depois de esfriar", "Sem satélites, " + (peloRadio ? "" : "a ") + g + ". Pare em local seguro e reinicie.", "O GPS travou depois de esfriar."); break;
+            case TRAVOU: alertar("GPS sem satélites", "Se não estiver em túnel ou garagem, travou. " + (peloRadio ? "O " + g + ", não estava frio." : "A " + g + ", sem queda de temperatura."), "O GPS ficou sem satélites."); break;
             case SEM_SINAL_INICIO: alertar("GPS ainda sem satélites", "Vá para céu aberto. Se continuar assim, reinicie o celular.", null); break;
             case VOLTOU: alertar("GPS voltou", "Ficou " + detector.duracaoTrava() / 1000 + " segundos sem satélites.", "O GPS voltou."); break;
             default: break;

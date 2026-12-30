@@ -10,6 +10,10 @@ final class Detector {
     /** Queda de 1,0 °C em até 30 s. Com vento comum ele travou depois de cair pouco mais de 2 °C. */
     static final int QUEDA_RAPIDA_DECIMOS = 10;
     static final long JANELA_RAPIDA_MS = 30_000;
+    /** Nas travas gravadas o GPS começou a falhar com o rádio perto de 37 °C e parou entre 36 e 35 °C. Avisa 2 °C antes. */
+    static final int RADIO_FRIO = 390;
+    /** Quem sai com o celular frio e o calor ligado passa dos 39 °C em uns 30 s: não avisa nesse começo. */
+    static final long ESPERA_ESQUENTANDO_MS = 60_000, ESPERA_MS = 10_000;
     static final long REPETIR_AVISO_FRIO_MS = 300_000;
     static final long FRIO_RECENTE_MS = 300_000;
     static final long SEM_SATELITE_MS = 30_000;
@@ -24,7 +28,7 @@ final class Detector {
     private final long inicio;
     private final ArrayDeque<long[]> temperaturas = new ArrayDeque<>();
     private Estado estado = Estado.PROCURANDO;
-    private long ultimoVivo = -1, ultimoUso = -1, ultimaQueda = -1, ultimoAvisoFrio = -1, travouEm = -1, duracaoTrava;
+    private long ultimoVivo = -1, ultimoUso = -1, ultimoFrio = -1, ultimoAvisoFrio = -1, travouEm = -1, duracaoTrava;
     private boolean funcionou, avisouInicio, voltou;
 
     Detector(long agora) { inicio = agora; }
@@ -36,6 +40,14 @@ final class Detector {
     /** Ao trocar de sensor, a diferença entre os dois não pode parecer uma queda. */
     void esquecerTemperaturas() { temperaturas.clear(); }
 
+    /** Aviso de frio pelo rádio do GPS, que é quem trava. */
+    Aviso radio(long t, int decimos, boolean esquentando) {
+        if (decimos >= RADIO_FRIO) return Aviso.NENHUM;
+        ultimoFrio = t;
+        return t - inicio < (esquentando ? ESPERA_ESQUENTANDO_MS : ESPERA_MS) ? Aviso.NENHUM : avisoFrio(t);
+    }
+
+    /** Reserva pela bateria, só para quando o celular não deixa ler o rádio. */
     Aviso temperatura(long t, int decimos) {
         while (!temperaturas.isEmpty() && t - temperaturas.peekFirst()[0] > JANELA_QUEDA_MS) temperaturas.removeFirst();
         long max = decimos, maxRapido = decimos;
@@ -45,7 +57,11 @@ final class Detector {
         }
         temperaturas.addLast(new long[] {t, decimos});
         if (max - decimos < QUEDA_DECIMOS && maxRapido - decimos < QUEDA_RAPIDA_DECIMOS) return Aviso.NENHUM;
-        ultimaQueda = t;
+        ultimoFrio = t;
+        return avisoFrio(t);
+    }
+
+    private Aviso avisoFrio(long t) {
         if (estado == Estado.TRAVADO) return Aviso.NENHUM;
         if (ultimoAvisoFrio >= 0 && t - ultimoAvisoFrio < REPETIR_AVISO_FRIO_MS) return Aviso.NENHUM;
         ultimoAvisoFrio = t;
@@ -68,7 +84,7 @@ final class Detector {
         if (funcionou && estado != Estado.TRAVADO && t - ultimoVivo >= SEM_SATELITE_MS) {
             estado = Estado.TRAVADO;
             travouEm = ultimoVivo;
-            return ultimaQueda >= 0 && t - ultimaQueda <= FRIO_RECENTE_MS ? Aviso.TRAVOU_FRIO : Aviso.TRAVOU;
+            return ultimoFrio >= 0 && t - ultimoFrio <= FRIO_RECENTE_MS ? Aviso.TRAVOU_FRIO : Aviso.TRAVOU;
         }
         if (estado == Estado.OK && t - ultimoUso >= SINAL_FRACO_MS) estado = Estado.FRACO;
         if (!funcionou && !avisouInicio && t - inicio >= INICIO_SEM_SATELITE_MS

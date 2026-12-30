@@ -22,7 +22,7 @@ A bateria esfriou nos dois casos. A diferença foi o processador e o rádio, que
 1. **Lê os sensores a cada 2 segundos:** processador, rádio, bateria e superfície.
 2. **Acompanha os satélites:** quantos o celular vê, quantos usa e a força do sinal.
 3. **Esquenta quando precisa.** O calor vem do próprio processador fazendo contas, e passa para o rádio, que fica perto. Dois núcleos ficam livres, para não atrapalhar o Maps.
-4. **Avisa por voz e notificação** se o celular esfriar rápido, se o GPS perder os satélites e quando ele voltar.
+4. **Avisa por voz e notificação** se o rádio do GPS cair abaixo de **39 °C** (as travas começam perto de 37 °C), se o GPS perder os satélites e quando ele voltar.
 5. **Grava cada trava** com tudo o que aconteceu nos 10 minutos antes.
 
 ### Controle do calor
